@@ -1,6 +1,7 @@
 "use client";
 
-import { getSession, hostSession, sendUserMessage } from "@/app/api";
+import { getSession, hostSession } from "@/app/api";
+import { DarkModeToggle } from "@/components/dark-mode-toggle";
 import { Logo } from "@/components/logo";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/ui/accordion";
 import { Button } from "@/ui/button";
@@ -196,7 +197,8 @@ export default function Home() {
   };
 
   return (
-    <div className="flex items-center min-h-screen flex-col p-4 sm:p-6">
+    <div className="flex justify-center items-center h-200 flex-col">
+      <DarkModeToggle />
       <Logo autoPlay />
 
       {!errorMessage.visible && !showRejoinPrompt && (

@@ -1,5 +1,7 @@
 "use client";
 
+import { DarkModeToggle } from "@/components/dark-mode-toggle";
+import { Logo } from "@/components/logo";
 import { getResults } from "@/app/api";
 import { Logo } from "@/components/logo";
 import { ShareDialog } from "@/components/share-dialog";
@@ -43,8 +45,9 @@ export default function ResultsPage() {
 
   if (error) {
     return (
-      <div className="flex items-center min-h-screen flex-col p-6">
-        <Logo onClick={() => router.push("/")} />
+      <div className="flex justify-center items-center h-200 flex-col">
+        <DarkModeToggle />
+        <Logo />
         <Card className="w-full max-w-sm m-10">
           <CardHeader>
             <CardTitle>Uh Oh!</CardTitle>
@@ -60,8 +63,9 @@ export default function ResultsPage() {
 
   if (!results) {
     return (
-      <div className="flex items-center min-h-screen flex-col p-6">
-        <Logo onClick={() => router.push("/")} />
+      <div className="flex justify-center items-center h-200 flex-col">
+        <DarkModeToggle />
+        <Logo />
         <Spinner className="size-8 mt-8" />
       </div>
     );
@@ -70,9 +74,10 @@ export default function ResultsPage() {
   const isRankedChoice = results.votingMode === "ranked_choice";
 
   return (
-    <div className="flex items-center min-h-screen flex-col p-4 sm:p-6">
-      <Logo autoPlay onClick={() => router.push("/")} />
-      <Card className="w-full max-w-lg m-10">
+    <div className="flex justify-center items-center h-200 flex-col">
+      <DarkModeToggle />
+      <Logo autoPlay />
+      <Card className="w-full max-w-sm m-10">
         <CardHeader>
           <CardTitle className="text-2xl">{results.title}</CardTitle>
           <CardDescription>Results</CardDescription>
