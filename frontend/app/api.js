@@ -203,12 +203,12 @@ async function getResults(permalinkId) {
   return response.json();
 }
 
-async function sendUserMessage({ name, email, message }) {
+async function sendUserMessage({ name, email, message, website = "" }) {
   const url = `${API_BASE_URL}/user-message`;
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, email, message }),
+    body: JSON.stringify({ name, email, message, website }),
   });
   if (!response.ok) throw new Error(`Response status: ${response.status}`);
   return response.json();

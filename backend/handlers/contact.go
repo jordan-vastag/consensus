@@ -22,6 +22,8 @@ type UserMessageRequest struct {
 	Name    string `json:"name"`
 	Email   string `json:"email"`
 	Message string `json:"message"`
+	// Website is a honeypot field: hidden from humans, so any value means a bot.
+	Website string `json:"website"`
 }
 
 var emailRegex = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
@@ -30,6 +32,13 @@ func (h *ContactHandler) SendUserMessage(c *gin.Context) {
 	var req UserMessageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"msg": "invalid request"})
+		return
+	}
+
+	// Honeypot: pretend success so bots don't learn they were caught.
+	if strings.TrimSpace(req.Website) != "" {
+		log.Printf("contact: honeypot triggered, dropping message from %q", req.Name)
+		c.JSON(http.StatusOK, gin.H{"msg": "ok"})
 		return
 	}
 

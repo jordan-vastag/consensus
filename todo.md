@@ -2,6 +2,14 @@
 
 Requirements - ordered by most important to least important from top to bottom.
 
+## Security
+
+- If bots get past the honeypot, add Cloudflare Turnstile to the feedback form and consider IP-based rate limiting on /api/user-message
+
+## Bugs
+
+- Move to Review mode flow blocked by a user submitting their votes then leaving the browser. Once their votes are submitted, they should not have to stay in the browser to wait.
+
 ## MVP
 
 ### Functional
