@@ -2,6 +2,14 @@
 
 Requirements - ordered by most important to least important from top to bottom.
 
+## Security
+
+- Add a honeypot field to the feedback submission to stop bots from submitting garbage
+
+## Bugs
+
+- Move to Review mode flow blocked by a user submitting their votes then leaving the browser. Once their votes are submitted, they should not have to stay in the browser to wait.
+
 ## MVP
 
 ### Functional
