@@ -73,8 +73,27 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       packages: read
     steps:
+      - name: Checkout compose file
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.inputs.branch || github.ref }}
+          sparse-checkout: docker-compose.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Copy compose file to server
+        uses: appleboy/scp-action@v1.0.0
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.CICD_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          timeout: 30s
+          source: docker-compose.yml
+          target: ${{ secrets.DEPLOYMENT_DIRECTORY }}/${{ github.event.repository.name }}
+          overwrite: true
+
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v0.1.7
         with:
@@ -242,69 +261,11 @@ jobs:
               log "No previous deployment found (.latest_sha file missing)"
             fi
 
-            log "Writing docker-compose.yml..."
-            cat > docker-compose.yml << 'COMPOSE'
-            x-fluentd-logging: &fluentd-logging
-              driver: fluentd
-              options:
-                fluentd-address: 127.0.0.1:8006
-                fluentd-async: "true"
-                tag: "{{.Name}}"
-
-            services:
-              backend:
-                image: ${{ env.BACKEND_IMAGE }}:latest
-                container_name: consensus-backend
-                restart: unless-stopped
-                env_file: .env
-                environment:
-                  - PORT=8080
-                  - MONGO_URI=mongodb://mongo:27017
-                  - ALLOWED_ORIGIN=https://${{ secrets.DOMAIN_NAME }}
-                  - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-                  - OTEL_SERVICE_NAME=consensus-backend
-                  - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
-                ports:
-                  - 127.0.0.1:8080:8080
-                depends_on:
-                  - mongo
-                networks:
-                  - consensus
-                  - observability
-                logging:
-                  driver: json-file
-                  options:
-                    max-size: 10m
-                    max-file: "3"
-
-              frontend:
-                image: ${{ env.FRONTEND_IMAGE }}:latest
-                container_name: consensus-frontend
-                restart: unless-stopped
-                ports:
-                  - 127.0.0.1:3000:3000
-                networks:
-                  - consensus
-                logging: *fluentd-logging
-
-              mongo:
-                image: mongo:8
-                container_name: consensus-mongo
-                restart: unless-stopped
-                volumes:
-                  - consensus-mongo-data:/data/db
-                networks:
-                  - consensus
-                logging: *fluentd-logging
-
-            networks:
-              consensus:
-              observability:
-                external: true
-
-            volumes:
-              consensus-mongo-data:
-            COMPOSE
+            # docker-compose.yml was copied from the repo by the previous step.
+            if [ ! -f docker-compose.yml ]; then
+              log "✗ docker-compose.yml is missing from ${app_directory}"
+              exit 1
+            fi
 
             # Shared with the OpenTelemetry Collector (vps-config/otel-collector).
             # Create it if the collector hasn't been set up yet so the deploy still works.
@@ -317,6 +278,10 @@ jobs:
             RECIPIENT_EMAIL=${{ secrets.RECIPIENT_EMAIL }}
             TMDB_API_KEY=${{ secrets.TMDB_API_KEY }}
             MODE=production
+            # Interpolated into docker-compose.yml by Compose
+            BACKEND_IMAGE=${{ env.BACKEND_IMAGE }}
+            FRONTEND_IMAGE=${{ env.FRONTEND_IMAGE }}
+            DOMAIN_NAME=${{ secrets.DOMAIN_NAME }}
             EOF
 
             log "Pulling images for commit ${current_sha}..."
