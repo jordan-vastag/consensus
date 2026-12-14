@@ -1,4 +1,8 @@
-# Production stack. Keep in sync with the copy written by .github/workflows/deploy.yml.
+# Production stack. The deploy workflow copies this file to the VPS as-is.
+#
+# BACKEND_IMAGE, FRONTEND_IMAGE and DOMAIN_NAME are filled in from the .env file
+# the workflow writes next to it. The defaults below are the production values.
+# Check the result locally with `docker compose config`.
 #
 # Telemetry goes to the OpenTelemetry Collector from vps-config/otel-collector:
 #   - backend: metrics + logs over OTLP (the `observability` network)
@@ -14,14 +18,14 @@ x-fluentd-logging: &fluentd-logging
 
 services:
   backend:
-    image: ghcr.io/jordan-vastag/consensus-backend:latest
+    image: ${BACKEND_IMAGE:-ghcr.io/jordan-vastag/consensus-backend}:latest
     container_name: consensus-backend
     restart: unless-stopped
     env_file: .env
     environment:
       - PORT=8080
       - MONGO_URI=mongodb://mongo:27017
-      - ALLOWED_ORIGIN=https://consensus.jrv.me
+      - ALLOWED_ORIGIN=https://${DOMAIN_NAME:-consensus.jrv.me}
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
       - OTEL_SERVICE_NAME=consensus-backend
       - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
@@ -40,7 +44,7 @@ services:
         max-file: "3"
 
   frontend:
-    image: ghcr.io/jordan-vastag/consensus-frontend:latest
+    image: ${FRONTEND_IMAGE:-ghcr.io/jordan-vastag/consensus-frontend}:latest
     container_name: consensus-frontend
     restart: unless-stopped
     ports:

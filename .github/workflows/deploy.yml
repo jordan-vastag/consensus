@@ -73,8 +73,28 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       packages: read
     steps:
+      - name: Checkout compose file
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.inputs.branch || github.ref }}
+          sparse-checkout: docker-compose.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Copy compose file to server
+        uses: appleboy/scp-action@v1.0.0
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.CICD_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          timeout: 30s
+          source: docker-compose.yml
+          # One folder per release so rollback can restore the previous compose file.
+          target: ${{ secrets.DEPLOYMENT_DIRECTORY }}/${{ github.event.repository.name }}/releases/${{ github.sha }}
+          overwrite: true
+
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v0.1.7
         with:
@@ -205,7 +225,15 @@ jobs:
               docker tag "${frontend_image}:sha-${previous_sha}" "${frontend_image}:latest"
 
               cd "${app_directory}"
+              # Stop with the failed release's file: it knows about any services it added.
               docker compose down
+              previous_compose="releases/${previous_sha}/docker-compose.yml"
+              if [ -f "${previous_compose}" ]; then
+                cp "${previous_compose}" docker-compose.yml
+                log "Restored docker-compose.yml from ${previous_sha}"
+              else
+                log "⚠ No compose file saved for ${previous_sha}; rolling back images only"
+              fi
               docker compose up -d
 
               log "Performing health checks on rolled back version..."
@@ -225,6 +253,20 @@ jobs:
               docker images --format "{{.Repository}}:{{.Tag}}" | grep -F "${frontend_image}" | grep -v ":latest$" | sort -r | tail -n +4 | xargs -r docker rmi 2>/dev/null || true
             }
 
+            # Rollback only ever needs the previous release, so keep that and the current one.
+            cleanup_old_releases() {
+              log "Cleaning up old releases..."
+              local keep_previous=""
+              [ -f "${previous_sha_file}" ] && keep_previous=$(cat "${previous_sha_file}")
+              for dir in releases/*/; do
+                [ -d "${dir}" ] || continue
+                sha=$(basename "${dir}")
+                if [ "${sha}" != "${current_sha}" ] && [ "${sha}" != "${keep_previous}" ]; then
+                  rm -rf "${dir}"
+                fi
+              done
+            }
+
             validate_secrets
             log "Starting deployment for commit ${current_sha}..."
 
@@ -242,69 +284,12 @@ jobs:
               log "No previous deployment found (.latest_sha file missing)"
             fi
 
-            log "Writing docker-compose.yml..."
-            cat > docker-compose.yml << 'COMPOSE'
-            x-fluentd-logging: &fluentd-logging
-              driver: fluentd
-              options:
-                fluentd-address: 127.0.0.1:8006
-                fluentd-async: "true"
-                tag: "{{.Name}}"
-
-            services:
-              backend:
-                image: ${{ env.BACKEND_IMAGE }}:latest
-                container_name: consensus-backend
-                restart: unless-stopped
-                env_file: .env
-                environment:
-                  - PORT=8080
-                  - MONGO_URI=mongodb://mongo:27017
-                  - ALLOWED_ORIGIN=https://${{ secrets.DOMAIN_NAME }}
-                  - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-                  - OTEL_SERVICE_NAME=consensus-backend
-                  - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
-                ports:
-                  - 127.0.0.1:8080:8080
-                depends_on:
-                  - mongo
-                networks:
-                  - consensus
-                  - observability
-                logging:
-                  driver: json-file
-                  options:
-                    max-size: 10m
-                    max-file: "3"
-
-              frontend:
-                image: ${{ env.FRONTEND_IMAGE }}:latest
-                container_name: consensus-frontend
-                restart: unless-stopped
-                ports:
-                  - 127.0.0.1:3000:3000
-                networks:
-                  - consensus
-                logging: *fluentd-logging
-
-              mongo:
-                image: mongo:8
-                container_name: consensus-mongo
-                restart: unless-stopped
-                volumes:
-                  - consensus-mongo-data:/data/db
-                networks:
-                  - consensus
-                logging: *fluentd-logging
-
-            networks:
-              consensus:
-              observability:
-                external: true
-
-            volumes:
-              consensus-mongo-data:
-            COMPOSE
+            # Copied from the repo by the "Copy compose file to server" step.
+            release_compose="releases/${current_sha}/docker-compose.yml"
+            if [ ! -f "${release_compose}" ]; then
+              log "✗ ${release_compose} is missing from ${app_directory}"
+              exit 1
+            fi
 
             # Shared with the OpenTelemetry Collector (vps-config/otel-collector).
             # Create it if the collector hasn't been set up yet so the deploy still works.
@@ -317,6 +302,10 @@ jobs:
             RECIPIENT_EMAIL=${{ secrets.RECIPIENT_EMAIL }}
             TMDB_API_KEY=${{ secrets.TMDB_API_KEY }}
             MODE=production
+            # Interpolated into docker-compose.yml by Compose
+            BACKEND_IMAGE=${{ env.BACKEND_IMAGE }}
+            FRONTEND_IMAGE=${{ env.FRONTEND_IMAGE }}
+            DOMAIN_NAME=${{ secrets.DOMAIN_NAME }}
             EOF
 
             log "Pulling images for commit ${current_sha}..."
@@ -327,7 +316,11 @@ jobs:
             log "✓ Images pulled successfully"
 
             log "Deploying new version..."
-            docker compose down
+            # Stop the running version with its own compose file, then switch to the new one.
+            if [ -f docker-compose.yml ]; then
+              docker compose down
+            fi
+            cp "${release_compose}" docker-compose.yml
             docker compose up -d
 
             log "Performing container health check..."
@@ -358,4 +351,5 @@ jobs:
             log "Updated .latest_sha file with current deployment: ${current_sha}"
 
             cleanup_old_images
+            cleanup_old_releases
             log "✓ Deployment successful for commit ${current_sha}"
