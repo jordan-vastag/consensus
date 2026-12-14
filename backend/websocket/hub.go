@@ -2,7 +2,7 @@ package websocket
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"maps"
 	"sync"
 	"time"
@@ -64,7 +64,7 @@ func (h *Hub) Run() {
 				h.voted[client.sessionCode][client.memberName] = false
 			}
 			h.mu.Unlock()
-			log.Printf("client registered: %s in session %s", client.memberName, client.sessionCode)
+			slog.Info("websocket: client registered", "session", client.sessionCode, "member", client.memberName)
 
 		case client := <-h.unregister:
 			var newHost string
@@ -120,7 +120,7 @@ func (h *Hub) Run() {
 				go h.OnHostDisconnected(sessionCode, newHost)
 			}
 
-			log.Printf("client unregistered: %s from session %s", client.memberName, sessionCode)
+			slog.Info("websocket: client unregistered", "session", sessionCode, "member", client.memberName)
 		}
 	}
 }
@@ -144,7 +144,7 @@ func (h *Hub) broadcastToSessionLocked(sessionCode string, msg any) {
 
 	data, err := json.Marshal(msg)
 	if err != nil {
-		log.Printf("failed to marshal message: %v", err)
+		slog.Error("websocket: failed to marshal message", "session", sessionCode, "error", err)
 		return
 	}
 
@@ -153,7 +153,7 @@ func (h *Hub) broadcastToSessionLocked(sessionCode string, msg any) {
 		case client.send <- data:
 		default:
 			// Buffer full, skip
-			log.Printf("client buffer full, skipping: %s", client.memberName)
+			slog.Warn("websocket: client buffer full, dropping message", "session", sessionCode, "member", client.memberName)
 		}
 	}
 }
@@ -473,4 +473,16 @@ func (h *Hub) GetConnectedMembers(sessionCode string) []string {
 		members = append(members, client.memberName)
 	}
 	return members
+}
+
+// Stats returns the number of sessions with connected clients and the total
+// number of connected clients. Safe for concurrent use.
+func (h *Hub) Stats() (sessions, connections int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	for _, clients := range h.sessions {
+		connections += len(clients)
+	}
+	return len(h.sessions), connections
 }

@@ -1,3 +1,17 @@
+# Production stack. Keep in sync with the copy written by .github/workflows/deploy.yml.
+#
+# Telemetry goes to the OpenTelemetry Collector from vps-config/otel-collector:
+#   - backend: metrics + logs over OTLP (the `observability` network)
+#   - frontend, mongo: stdout/stderr via Docker's fluentd log driver
+x-fluentd-logging: &fluentd-logging
+  driver: fluentd
+  options:
+    fluentd-address: 127.0.0.1:8006
+    # Don't block container start (or the app) if the collector is down.
+    fluentd-async: "true"
+    # Becomes service.name in Grafana (e.g. consensus-frontend).
+    tag: "{{.Name}}"
+
 services:
   backend:
     image: ghcr.io/jordan-vastag/consensus-backend:latest
@@ -8,12 +22,22 @@ services:
       - PORT=8080
       - MONGO_URI=mongodb://mongo:27017
       - ALLOWED_ORIGIN=https://consensus.jrv.me
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_SERVICE_NAME=consensus-backend
+      - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
     ports:
       - 127.0.0.1:8080:8080
     depends_on:
       - mongo
     networks:
       - consensus
+      - observability
+    # Logs are exported over OTLP; this local copy is for `docker logs`.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 
   frontend:
     image: ghcr.io/jordan-vastag/consensus-frontend:latest
@@ -23,6 +47,7 @@ services:
       - 127.0.0.1:3000:3000
     networks:
       - consensus
+    logging: *fluentd-logging
 
   mongo:
     image: mongo:8
@@ -32,9 +57,12 @@ services:
       - consensus-mongo-data:/data/db
     networks:
       - consensus
+    logging: *fluentd-logging
 
 networks:
   consensus:
+  observability:
+    external: true
 
 volumes:
   consensus-mongo-data:

@@ -2,7 +2,7 @@ package websocket
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -53,7 +53,7 @@ func (c *Client) readPump() {
 		_, message, err := c.conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				log.Printf("websocket error: %v", err)
+				slog.Warn("websocket: unexpected close", "session", c.sessionCode, "member", c.memberName, "error", err)
 			}
 			break
 		}
@@ -65,7 +65,7 @@ func (c *Client) readPump() {
 func (c *Client) handleMessage(message []byte) {
 	var msg InboundMessage
 	if err := json.Unmarshal(message, &msg); err != nil {
-		log.Printf("invalid message from %s: %v", c.memberName, err)
+		slog.Warn("websocket: invalid message", "session", c.sessionCode, "member", c.memberName, "error", err)
 		return
 	}
 
@@ -85,7 +85,7 @@ func (c *Client) handleMessage(message []byte) {
 			c.hub.CancelForceStart(c.sessionCode)
 		}
 	default:
-		log.Printf("unknown message type from %s: %s", c.memberName, msg.Type)
+		slog.Warn("websocket: unknown message type", "session", c.sessionCode, "member", c.memberName, "type", msg.Type)
 	}
 }
 

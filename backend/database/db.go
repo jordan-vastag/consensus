@@ -2,7 +2,8 @@ package database
 
 import (
 	"context"
-	"log"
+	"errors"
+	"log/slog"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -28,8 +29,16 @@ func Connect(uri string) error {
 	}
 
 	DBClient = client
-	log.Println("Connected to MongoDB!")
+	slog.Info("connected to MongoDB")
 	return nil
+}
+
+// Ping checks that MongoDB is reachable.
+func Ping(ctx context.Context) error {
+	if DBClient == nil {
+		return errors.New("database: not connected")
+	}
+	return DBClient.Ping(ctx, nil)
 }
 
 func GetCollection(dbName string, collectionName string) *mongo.Collection {
@@ -45,7 +54,8 @@ func Close() {
 	defer cancel()
 
 	if err := DBClient.Disconnect(ctx); err != nil {
-		log.Fatal(err)
+		slog.Error("failed to disconnect from MongoDB", "error", err)
+		return
 	}
-	log.Println("Connection to MongoDB closed.")
+	slog.Info("connection to MongoDB closed")
 }

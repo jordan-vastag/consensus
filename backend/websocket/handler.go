@@ -4,7 +4,7 @@ import (
 	"consensus/repository"
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -86,7 +86,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 	// Upgrade to WebSocket
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("websocket upgrade failed: %v", err)
+		slog.Warn("websocket: upgrade failed", "session", sessionCode, "error", err)
 		return
 	}
 

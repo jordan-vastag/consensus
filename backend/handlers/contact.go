@@ -2,7 +2,7 @@ package handlers
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/smtp"
 	"os"
@@ -37,7 +37,7 @@ func (h *ContactHandler) SendUserMessage(c *gin.Context) {
 
 	// Honeypot: pretend success so bots don't learn they were caught.
 	if strings.TrimSpace(req.Website) != "" {
-		log.Printf("contact: honeypot triggered, dropping message from %q", req.Name)
+		slog.Info("contact: honeypot triggered, dropping message", "name", req.Name)
 		c.JSON(http.StatusOK, gin.H{"msg": "ok"})
 		return
 	}
@@ -62,7 +62,7 @@ func (h *ContactHandler) SendUserMessage(c *gin.Context) {
 		recipient = gmailEmail
 	}
 	if gmailEmail == "" || gmailPassword == "" {
-		log.Println("contact: Gmail credentials not configured")
+		slog.Error("contact: Gmail credentials not configured")
 		c.JSON(http.StatusInternalServerError, gin.H{"msg": "Email service not configured"})
 		return
 	}
@@ -78,11 +78,11 @@ func (h *ContactHandler) SendUserMessage(c *gin.Context) {
 
 	auth := smtp.PlainAuth("", gmailEmail, gmailPassword, "smtp.gmail.com")
 	if err := smtp.SendMail("smtp.gmail.com:587", auth, gmailEmail, []string{recipient}, msg); err != nil {
-		log.Printf("contact: failed to send email: %v", err)
+		slog.Error("contact: failed to send email", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"msg": "Failed to send email"})
 		return
 	}
 
-	log.Printf("contact: message sent from %s (%s)", req.Name, req.Email)
+	slog.Info("contact: message sent", "name", req.Name, "email", req.Email)
 	c.JSON(http.StatusOK, gin.H{"msg": "ok"})
 }
