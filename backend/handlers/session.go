@@ -7,7 +7,7 @@ import (
 	"consensus/websocket"
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand"
 	"net/http"
 	"strings"
@@ -273,7 +273,7 @@ func (h *SessionHandler) LeaveSession(c *gin.Context) {
 		if fetchErr == nil && len(updatedSession.Members) > 0 {
 			newHost := updatedSession.Members[0].Name
 			if transferErr := h.repo.TransferHost(ctx, code, newHost); transferErr != nil {
-				log.Printf("host transfer on leave: failed for session %s: %v", code, transferErr)
+				slog.Error("host transfer on leave failed", "session", code, "new_host", newHost, "error", transferErr)
 			} else {
 				h.hub.BroadcastToSession(code, websocket.HostChangedMsg{
 					Type:    websocket.TypeHostChanged,

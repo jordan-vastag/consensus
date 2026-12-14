@@ -5,7 +5,7 @@ import (
 	"consensus/models"
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -207,7 +207,7 @@ func (repo *SessionRepository) FindActiveSessions(ctx context.Context) (activeSe
 
 	cursor, err := repo.session.Find(ctx, filter)
 	if err != nil {
-		log.Println(err)
+		slog.Error("find active sessions failed", "error", err)
 		return nil, err
 	}
 	defer cursor.Close(ctx)

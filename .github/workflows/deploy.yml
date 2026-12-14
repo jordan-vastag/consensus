@@ -52,6 +52,8 @@ jobs:
         with:
           context: ./backend
           push: true
+          build-args: |
+            GIT_SHA=${{ github.sha }}
           tags: |
             ${{ env.BACKEND_IMAGE }}:sha-${{ github.sha }}
             ${{ env.BACKEND_IMAGE }}:latest
@@ -242,6 +244,13 @@ jobs:
 
             log "Writing docker-compose.yml..."
             cat > docker-compose.yml << 'COMPOSE'
+            x-fluentd-logging: &fluentd-logging
+              driver: fluentd
+              options:
+                fluentd-address: 127.0.0.1:8006
+                fluentd-async: "true"
+                tag: "{{.Name}}"
+
             services:
               backend:
                 image: ${{ env.BACKEND_IMAGE }}:latest
@@ -252,12 +261,21 @@ jobs:
                   - PORT=8080
                   - MONGO_URI=mongodb://mongo:27017
                   - ALLOWED_ORIGIN=https://${{ secrets.DOMAIN_NAME }}
+                  - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+                  - OTEL_SERVICE_NAME=consensus-backend
+                  - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
                 ports:
                   - 127.0.0.1:8080:8080
                 depends_on:
                   - mongo
                 networks:
                   - consensus
+                  - observability
+                logging:
+                  driver: json-file
+                  options:
+                    max-size: 10m
+                    max-file: "3"
 
               frontend:
                 image: ${{ env.FRONTEND_IMAGE }}:latest
@@ -267,6 +285,7 @@ jobs:
                   - 127.0.0.1:3000:3000
                 networks:
                   - consensus
+                logging: *fluentd-logging
 
               mongo:
                 image: mongo:8
@@ -276,13 +295,20 @@ jobs:
                   - consensus-mongo-data:/data/db
                 networks:
                   - consensus
+                logging: *fluentd-logging
 
             networks:
               consensus:
+              observability:
+                external: true
 
             volumes:
               consensus-mongo-data:
             COMPOSE
+
+            # Shared with the OpenTelemetry Collector (vps-config/otel-collector).
+            # Create it if the collector hasn't been set up yet so the deploy still works.
+            docker network inspect observability > /dev/null 2>&1 || docker network create observability
 
             log "Writing .env file from secrets..."
             cat > .env << 'EOF'

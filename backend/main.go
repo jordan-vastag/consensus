@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
+	"log/slog"
 	"math/rand"
 	"net/http"
 	"os"
+	"os/signal"
 	"sort"
+	"syscall"
 	"time"
 
 	"consensus/database"
 	"consensus/handlers"
 	"consensus/models"
 	"consensus/repository"
+	"consensus/telemetry"
 	"consensus/websocket"
 
 	"github.com/gin-gonic/gin"
@@ -47,29 +51,47 @@ func CORSMiddleware(allowedOrigin string) gin.HandlerFunc {
 }
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Println("No .env file found, using environment variables")
+	// Load .env before telemetry so OTEL_* variables can be set there.
+	envErr := godotenv.Load()
+
+	shutdownTelemetry, err := telemetry.Setup(context.Background())
+	if err != nil {
+		slog.Error("failed to set up telemetry", "error", err)
+		os.Exit(1)
 	}
-	log.Println("Loaded environment variables from .env")
+
+	if envErr != nil {
+		slog.Info("no .env file found, using environment variables")
+	} else {
+		slog.Info("loaded environment variables from .env")
+	}
+
+	// Stop on Ctrl-C locally and on SIGTERM from `docker stop`.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	mongoURI := os.Getenv("MONGO_URI")
 	if mongoURI == "" {
-		log.Println("MONGO_URI environment variable not found. Using default value")
+		slog.Warn("MONGO_URI environment variable not found. Using default value")
 		mongoURI = "mongodb://localhost:27017"
 	}
 
 	if err := database.Connect(mongoURI); err != nil {
-		log.Fatal(err)
+		slog.Error("failed to connect to MongoDB", "error", err)
+		_ = shutdownTelemetry(context.Background())
+		os.Exit(1)
 	}
-	defer database.Close()
 
 	allowedOrigin := os.Getenv("ALLOWED_ORIGIN")
 	if allowedOrigin == "" {
-		log.Println("ALLOWED_ORIGIN environment variable not found. Using default value")
+		slog.Warn("ALLOWED_ORIGIN environment variable not found. Using default value")
 		allowedOrigin = "http://localhost:3000"
 	}
 
-	router := gin.Default()
+	router := gin.New()
+	// Telemetry first so it sees the final status of every request,
+	// including the 500 that Recovery writes after a panic.
+	router.Use(telemetry.Middleware(), telemetry.Recovery())
 	router.Use(CORSMiddleware(allowedOrigin))
 
 	router.GET("/api/ping", func(c *gin.Context) {
@@ -78,17 +100,33 @@ func main() {
 		})
 	})
 
+	// Health check for uptime monitoring: healthy only if MongoDB is reachable.
+	router.GET("/api/health", func(c *gin.Context) {
+		pingCtx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if err := database.Ping(pingCtx); err != nil {
+			_ = c.Error(err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
 	sessionRepo := repository.NewSessionRepository(DB_NAME)
 
 	// Initialize WebSocket hub
 	hub := websocket.NewHub()
 	go hub.Run()
 
+	if err := telemetry.RegisterHubMetrics(hub.Stats); err != nil {
+		slog.Error("failed to register WebSocket metrics", "error", err)
+	}
+
 	hub.OnAllReady = func(sessionCode string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := sessionRepo.UpdateSessionPhase(ctx, sessionCode, "voting"); err != nil {
-			log.Printf("phase update: failed to set voting for session %s: %v", sessionCode, err)
+			slog.Error("phase update failed", "session", sessionCode, "phase", "voting", "error", err)
 		}
 	}
 
@@ -96,7 +134,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := sessionRepo.SetMemberSubmitted(ctx, sessionCode, memberName, true); err != nil {
-			log.Printf("member submitted: failed for %s in session %s: %v", memberName, sessionCode, err)
+			slog.Error("member submitted: update failed", "session", sessionCode, "member", memberName, "error", err)
 		}
 	}
 
@@ -106,7 +144,7 @@ func main() {
 
 		session, err := sessionRepo.FindSessionByCode(ctx, sessionCode)
 		if err != nil {
-			log.Printf("finalize: failed to fetch session %s: %v", sessionCode, err)
+			slog.Error("finalize: failed to fetch session", "session", sessionCode, "error", err)
 			return
 		}
 
@@ -115,12 +153,12 @@ func main() {
 		rand.Shuffle(len(choices), func(i, j int) { choices[i], choices[j] = choices[j], choices[i] })
 
 		if err := sessionRepo.SaveFinalizedChoices(ctx, sessionCode, choices); err != nil {
-			log.Printf("finalize: failed to save for session %s: %v", sessionCode, err)
+			slog.Error("finalize: failed to save session", "session", sessionCode, "error", err)
 			return
 		}
 
 		if err := sessionRepo.UpdateSessionPhase(ctx, sessionCode, "results"); err != nil {
-			log.Printf("phase update: failed to set results for session %s: %v", sessionCode, err)
+			slog.Error("phase update failed", "session", sessionCode, "phase", "results", "error", err)
 		}
 
 		hub.BroadcastToSession(sessionCode, struct {
@@ -140,7 +178,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := sessionRepo.SetMemberVoted(ctx, sessionCode, memberName, true); err != nil {
-			log.Printf("member voted: failed for %s in session %s: %v", memberName, sessionCode, err)
+			slog.Error("member voted: update failed", "session", sessionCode, "member", memberName, "error", err)
 		}
 	}
 
@@ -148,9 +186,9 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := sessionRepo.TransferHost(ctx, sessionCode, newHostName); err != nil {
-			log.Printf("host transfer: failed for session %s to %s: %v", sessionCode, newHostName, err)
+			slog.Error("host transfer failed", "session", sessionCode, "new_host", newHostName, "error", err)
 		} else {
-			log.Printf("host transfer: %s is now host of session %s", newHostName, sessionCode)
+			slog.Info("host transferred", "session", sessionCode, "new_host", newHostName)
 		}
 	}
 
@@ -160,7 +198,7 @@ func main() {
 
 		session, err := sessionRepo.FindSessionByCode(ctx, sessionCode)
 		if err != nil {
-			log.Printf("ranking: failed to fetch session %s: %v", sessionCode, err)
+			slog.Error("ranking: failed to fetch session", "session", sessionCode, "error", err)
 			return
 		}
 
@@ -198,23 +236,23 @@ func main() {
 		})
 
 		if err := sessionRepo.SaveRankedChoices(ctx, sessionCode, choices); err != nil {
-			log.Printf("ranking: failed to save for session %s: %v", sessionCode, err)
+			slog.Error("ranking: failed to save session", "session", sessionCode, "error", err)
 			return
 		}
 
 		if err := sessionRepo.UpdateSessionPhase(ctx, sessionCode, "final"); err != nil {
-			log.Printf("phase update: failed to set final for session %s: %v", sessionCode, err)
+			slog.Error("phase update failed", "session", sessionCode, "phase", "final", "error", err)
 		}
 
 		// Generate permalink
 		permalinkID := generatePermalinkID()
 		if err := sessionRepo.SetPermalink(ctx, sessionCode, permalinkID); err != nil {
-			log.Printf("permalink: failed to set for session %s: %v", sessionCode, err)
+			slog.Error("permalink: failed to set", "session", sessionCode, "error", err)
 		}
 
 		// Close the session
 		if err := sessionRepo.CloseSession(ctx, sessionCode); err != nil {
-			log.Printf("close: failed for session %s: %v", sessionCode, err)
+			slog.Error("close session failed", "session", sessionCode, "error", err)
 		}
 
 		// Mark session closed so host transfer is skipped on disconnect
@@ -273,7 +311,36 @@ func main() {
 		integrationRoutes.GET("/tmdb/search", integrationHandler.SearchTMDB)
 	}
 
-	if err := router.Run(":8080"); err != nil {
-		panic(err)
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		slog.Info("server listening", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("server failed", "error", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	slog.Info("shutting down")
+
+	// `docker stop` sends SIGKILL after 10s; leave room for each step.
+	serverCtx, cancelServer := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelServer()
+	if err := srv.Shutdown(serverCtx); err != nil {
+		slog.Error("server shutdown failed", "error", err)
+	}
+
+	database.Close()
+
+	telemetryCtx, cancelTelemetry := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelTelemetry()
+	if err := shutdownTelemetry(telemetryCtx); err != nil {
+		// The OTLP pipeline may be what failed, so write straight to stderr.
+		os.Stderr.WriteString("telemetry shutdown failed: " + err.Error() + "\n")
 	}
 }
