@@ -44,7 +44,7 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(false);
   const [savedSessionData, setSavedSessionData] = useState(null);
   const [infoView, setInfoView] = useState(null);
-  const [contactForm, setContactForm] = useState({ name: "", email: "", message: "" });
+  const [contactForm, setContactForm] = useState({ name: "", email: "", message: "", website: "" });
   const [contactState, setContactState] = useState({ loading: false, error: "", submitted: false });
   const FEEDBACK_KEY = "consensus_feedback_last_submitted";
   const MAX_MESSAGE_LENGTH = 1000;
@@ -76,6 +76,7 @@ export default function Home() {
         name: contactForm.name.trim(),
         email: contactForm.email.trim(),
         message: contactForm.message.trim(),
+        website: contactForm.website,
       });
       localStorage.setItem(FEEDBACK_KEY, Date.now().toString());
       setContactState({ loading: false, error: "", submitted: true });
@@ -314,6 +315,22 @@ export default function Home() {
                         <p className="text-sm">Thank you for your feedback!</p>
                       ) : (
                         <form onSubmit={handleContactSubmit} className="flex flex-col gap-3">
+                          {/* Honeypot: hidden from humans; bots that fill it are dropped server-side */}
+                          <div
+                            aria-hidden="true"
+                            style={{ position: "absolute", left: "-10000px", top: "auto", width: 1, height: 1, overflow: "hidden" }}
+                          >
+                            <label htmlFor="contact-website">Website</label>
+                            <input
+                              id="contact-website"
+                              name="website"
+                              type="text"
+                              tabIndex={-1}
+                              autoComplete="off"
+                              value={contactForm.website}
+                              onChange={(e) => setContactForm({ ...contactForm, website: e.target.value })}
+                            />
+                          </div>
                           <div>
                             <Label htmlFor="contact-name">Name <span className="text-destructive">*</span></Label>
                             <Input

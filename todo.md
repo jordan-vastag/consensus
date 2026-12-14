@@ -4,7 +4,7 @@ Requirements - ordered by most important to least important from top to bottom.
 
 ## Security
 
-- Add a honeypot field to the feedback submission to stop bots from submitting garbage
+- If bots get past the honeypot, add Cloudflare Turnstile to the feedback form and consider IP-based rate limiting on /api/user-message
 
 ## Bugs
 
