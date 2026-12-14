@@ -91,7 +91,8 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           timeout: 30s
           source: docker-compose.yml
-          target: ${{ secrets.DEPLOYMENT_DIRECTORY }}/${{ github.event.repository.name }}
+          # One folder per release so rollback can restore the previous compose file.
+          target: ${{ secrets.DEPLOYMENT_DIRECTORY }}/${{ github.event.repository.name }}/releases/${{ github.sha }}
           overwrite: true
 
       - name: Deploy via SSH
@@ -224,7 +225,15 @@ jobs:
               docker tag "${frontend_image}:sha-${previous_sha}" "${frontend_image}:latest"
 
               cd "${app_directory}"
+              # Stop with the failed release's file: it knows about any services it added.
               docker compose down
+              previous_compose="releases/${previous_sha}/docker-compose.yml"
+              if [ -f "${previous_compose}" ]; then
+                cp "${previous_compose}" docker-compose.yml
+                log "Restored docker-compose.yml from ${previous_sha}"
+              else
+                log "⚠ No compose file saved for ${previous_sha}; rolling back images only"
+              fi
               docker compose up -d
 
               log "Performing health checks on rolled back version..."
@@ -244,6 +253,20 @@ jobs:
               docker images --format "{{.Repository}}:{{.Tag}}" | grep -F "${frontend_image}" | grep -v ":latest$" | sort -r | tail -n +4 | xargs -r docker rmi 2>/dev/null || true
             }
 
+            # Rollback only ever needs the previous release, so keep that and the current one.
+            cleanup_old_releases() {
+              log "Cleaning up old releases..."
+              local keep_previous=""
+              [ -f "${previous_sha_file}" ] && keep_previous=$(cat "${previous_sha_file}")
+              for dir in releases/*/; do
+                [ -d "${dir}" ] || continue
+                sha=$(basename "${dir}")
+                if [ "${sha}" != "${current_sha}" ] && [ "${sha}" != "${keep_previous}" ]; then
+                  rm -rf "${dir}"
+                fi
+              done
+            }
+
             validate_secrets
             log "Starting deployment for commit ${current_sha}..."
 
@@ -261,9 +284,10 @@ jobs:
               log "No previous deployment found (.latest_sha file missing)"
             fi
 
-            # docker-compose.yml was copied from the repo by the previous step.
-            if [ ! -f docker-compose.yml ]; then
-              log "✗ docker-compose.yml is missing from ${app_directory}"
+            # Copied from the repo by the "Copy compose file to server" step.
+            release_compose="releases/${current_sha}/docker-compose.yml"
+            if [ ! -f "${release_compose}" ]; then
+              log "✗ ${release_compose} is missing from ${app_directory}"
               exit 1
             fi
 
@@ -292,7 +316,11 @@ jobs:
             log "✓ Images pulled successfully"
 
             log "Deploying new version..."
-            docker compose down
+            # Stop the running version with its own compose file, then switch to the new one.
+            if [ -f docker-compose.yml ]; then
+              docker compose down
+            fi
+            cp "${release_compose}" docker-compose.yml
             docker compose up -d
 
             log "Performing container health check..."
@@ -323,4 +351,5 @@ jobs:
             log "Updated .latest_sha file with current deployment: ${current_sha}"
 
             cleanup_old_images
+            cleanup_old_releases
             log "✓ Deployment successful for commit ${current_sha}"
