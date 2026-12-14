@@ -275,6 +275,9 @@ jobs:
 
             log "Authenticating to GHCR..."
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            # Don't leave the token in ~/.docker/config.json. Log out on any exit,
+            # not right after the pull, because rollback_version pulls images too.
+            trap 'docker logout ghcr.io > /dev/null 2>&1 || true' EXIT
 
             if [ -f "${latest_sha_file}" ]; then
               current_deployed_sha=$(cat "${latest_sha_file}")
